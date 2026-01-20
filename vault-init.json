@@ -1,0 +1,15 @@
+{
+  "unseal_keys_b64": [
+    "ZP6rVjtqSKvCv+B3u9n97Ec6q7RaKh1KXF3DRYadcqI="
+  ],
+  "unseal_keys_hex": [
+    "64feab563b6a48abc2bfe077bbd9fdec473aabb45a2a1d4a5c5dc345869d72a2"
+  ],
+  "unseal_shares": 1,
+  "unseal_threshold": 1,
+  "recovery_keys_b64": [],
+  "recovery_keys_hex": [],
+  "recovery_keys_shares": 0,
+  "recovery_keys_threshold": 0,
+  "root_token": "hvs.7vtF1JC1aKmWIPeWzRmXhTy7"
+}

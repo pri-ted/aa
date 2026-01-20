@@ -1,0 +1,93 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Extract Tag and Environment
+        id: meta
+        run: |
+          TAG=${GITHUB_REF#refs/tags/}
+          echo "TAG=$TAG" >> $GITHUB_ENV
+          
+          # Extract ENV from v1.x.x-[ENV]-x
+          # Example: v1.0.0-dev-1 -> dev
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-([a-z]+)-[0-9]+$ ]]; then
+            ENV="${BASH_REMATCH[1]}"
+            echo "ENV=$ENV" >> $GITHUB_ENV
+          else
+            echo "::error::Tag format must be vX.X.X-[ENV]-X (e.g., v1.0.0-dev-1)"
+            exit 1
+          fi
+
+      - name: Login to Container Registry
+        uses: docker/login-action@v2
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and Push Images
+        run: |
+          chmod +x infrastructure/platform-infrastructure/scripts/build-images.sh
+          # Run build script with ENV and TAG override
+          ENV=${{ env.ENV }} TAG=${{ env.TAG }} ./infrastructure/platform-infrastructure/scripts/build-images.sh
+
+      - name: Install ArgoCD CLI
+        run: |
+          curl -sSL -o argocd-linux-amd64 https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+          sudo install -m 555 argocd-linux-amd64 /usr/local/bin/argocd
+          rm argocd-linux-amd64
+
+      - name: Update ArgoCD Applications
+        env:
+          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+          ARGOCD_USERNAME: ${{ secrets.ARGOCD_USERNAME }}
+          ARGOCD_PASSWORD: ${{ secrets.ARGOCD_PASSWORD }}
+        run: |
+          # Login to ArgoCD
+          argocd login $ARGOCD_SERVER --username $ARGOCD_USERNAME --password $ARGOCD_PASSWORD --insecure --grpc-web
+
+          SERVICES=(
+            "service-auth"
+            "service-analytics"
+            "service-bronze"
+            "service-calculation"
+            "service-config"
+            "service-connector"
+            "service-etl"
+            "service-gold"
+            "service-notification"
+            "service-query"
+            "service-rules"
+            "service-silver"
+          )
+
+          for service in "${SERVICES[@]}"; do
+            echo "Updating $service to ${TAG}..."
+            
+            # Update image tag using Kustomize image override since apps use Kustomize
+            # Image name is assumed to be ghcr.io/atomicads/<service> based on build-images.sh
+            
+            IMAGE_NAME="ghcr.io/atomicads/${service}"
+            
+            argocd app set $service --kustomize-image ${IMAGE_NAME}=${IMAGE_NAME}:${TAG}
+            argocd app sync $service
+            argocd app wait $service --sync --health --timeout 300
+          done
